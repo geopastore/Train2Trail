@@ -13,6 +13,7 @@ import streamlit as st
 from streamlit_folium import st_folium
 
 from t2t.export import safe_filename, section_gpx
+from t2t.gpx_picker import gpx_picker
 from t2t.plot import BASEMAPS, elevation_profile, make_map
 from t2t.route import read_route, with_elevation
 from t2t.routing import make_router
@@ -440,10 +441,11 @@ with st.sidebar:
         st.rerun()
     st.caption("Mode: **" + ("Find sections for me" if AUTO else "Pick my own stations")
                + "**")
-    # No type filter: phones (iOS and Android) don't know the .gpx file type,
-    # so a ".gpx" filter greys out every GPX file in the phone's file picker.
-    # The extension is checked here instead.
-    upload = st.file_uploader("GPX route", help="A .gpx file: a track or a route.")
+    # Custom picker instead of st.file_uploader: on phones the file picker can
+    # drop the connection and st.file_uploader then loses the file
+    # (streamlit/streamlit#11419). See t2t/gpx_picker.py.
+    st.markdown("**GPX route**")
+    upload = gpx_picker()
 
     # Read the GPX first (local parsing only, no web request) so the distance
     # slider can stop at the route length.
@@ -465,10 +467,6 @@ with st.sidebar:
                    icon="✅")
     elif read_error is not None:
         st.error(f"Could not read this file: {read_error}")
-    else:
-        st.caption("On a phone: if nothing happens after you choose a file, "
-                   "choose it again. The connection can drop while the file "
-                   "picker is open.")
     max_km = max(2, math.ceil(route.length_m / 1000)) if route is not None else 120
 
     target_km, tol_km, include_access, min_gap_km = 30, 5, True, 1.0
