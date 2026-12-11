@@ -59,7 +59,7 @@ Tests: `pip install pytest && pytest -q tests`
    then pick the repo, branch `main` and file `app.py`.
 3. Optional: in the app's **Settings → Secrets**, add
    `ORS_API_KEY = "..."` (free key from https://account.heigit.org/signup).
-   Without it, the app uses Valhalla, and users can paste their own key.
+   Without it, the app uses Valhalla. Users don't choose the service.
    **Never commit the key to GitHub.**
 
 ## Project layout

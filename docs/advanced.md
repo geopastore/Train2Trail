@@ -23,9 +23,8 @@ station → trail → station, so the walks count towards your target. Off: only
 the kilometres on the route count, and the walks come on top.
 
 **Station ↔ trail access.**
-- *Walking route on roads and paths*: real walking distance. Uses
-  OpenRouteService when a key is available, otherwise the free Valhalla server.
-- *Valhalla only*: same idea, no key needed.
+- *Walking route on roads and paths*: real walking distance. The app picks the
+  routing service by itself.
 - *Straight line*: instant, but only an estimate (see detour factor).
 
 If a routing service does not answer, the app falls back to a straight line

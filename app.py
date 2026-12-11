@@ -4,8 +4,10 @@ Run locally:  streamlit run app.py
 """
 
 import hashlib
+import itertools
 import math
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pandas as pd
@@ -45,7 +47,6 @@ if ICON.exists():
 
 ACCESS_MODES = {
     "Walking route on roads and paths": "auto",
-    "Walking route – Valhalla only (no key)": "valhalla",
     "Straight line (instant)": "straight",
 }
 CACHE_TTL_S = 24 * 3600
@@ -86,6 +87,23 @@ def cache_put(key, value):
     c[key] = (time.time(), value)
 
 
+_BUSY = itertools.count()
+
+
+@contextmanager
+def busy(message, progress=False):
+    """A clearly visible 'working' card with a spinning wheel (and a bar)."""
+    ph = st.empty()
+    with ph.container(key=f"busy_{next(_BUSY)}"):
+        st.markdown(f'<div class="t2t-busy"><div class="t2t-wheel"></div>'
+                    f'<div>{message}</div></div>', unsafe_allow_html=True)
+        bar = st.progress(0.0) if progress else None
+    try:
+        yield bar
+    finally:
+        ph.empty()
+
+
 def secret_ors_key():
     try:
         return st.secrets.get("ORS_API_KEY", "")
@@ -109,7 +127,7 @@ def add_elevation(route, route_id, relief_thr, mode, api_key):
         return hit
     router = make_router("auto" if mode == "straight" else mode, api_key)
     try:
-        with st.spinner("Looking up elevation for this route"):
+        with busy("Looking up the elevation of your route…"):
             out = with_elevation(route, router.elevation, relief_threshold_m=relief_thr)
     except Exception:
         return route                       # keep going without ascent
@@ -126,11 +144,12 @@ def get_anchors(route, route_id, buffer_m, mode, api_key, detour):
         return hit
     near = stations_in_buffer(get_stations(), route, buffer_m)
     router = make_router(mode, api_key)
-    bar = st.progress(0.0, "Snapping stations to the route") if router else None
-    anchors = build_anchors(route, near, buffer_m, router=router, detour_factor=detour,
-                            progress=(lambda f, t: bar.progress(f, t)) if bar else None)
-    if bar:
-        bar.empty()
+    msg = (f"Fetching the stations near your route ({len(near)} found) and their "
+           "walking routes to the trail… This can take up to a minute."
+           if router else "Fetching the stations near your route…")
+    with busy(msg, progress=bool(router)) as bar:
+        anchors = build_anchors(route, near, buffer_m, router=router, detour_factor=detour,
+                                progress=(lambda f, t: bar.progress(f, t)) if bar else None)
     # only keep complete answers, so a temporary failure is retried next time
     if anchors.empty or not anchors.access_method.str.startswith("straight line (").any():
         cache_put(key, anchors)
@@ -151,7 +170,8 @@ def get_legs(mode, api_key, start, end):
         if leg is None:
             router = router or make_router(mode, api_key)
             try:
-                leg = router.route(a, b)[0]
+                with busy("Drawing the walks to and from the stations…"):
+                    leg = router.route(a, b)[0]
                 cache_put(k, leg)
             except Exception:
                 failed_legs = True
@@ -311,6 +331,17 @@ def apply_style(page):
 }}
 [data-testid="stHeader"] {{ background: transparent; }}
 /* the button that reopens the sidebar: easy to spot, mainly on phones */
+[class*="st-key-busy_"] {{
+  background: #fff4ea; border: 2px solid #fe7600; border-radius: 14px;
+  padding: 1rem 1.2rem; box-shadow: 0 6px 20px rgba(254,118,0,.18);
+}}
+.t2t-busy {{ display: flex; align-items: center; gap: .9rem;
+  font-size: 1.1rem; font-weight: 600; color: #0b2545; }}
+.t2t-wheel {{ flex: 0 0 auto; width: 2.2rem; height: 2.2rem; border-radius: 50%;
+  border: 4px solid rgba(254,118,0,.25); border-top-color: #fe7600;
+  animation: t2t-spin .8s linear infinite; }}
+@keyframes t2t-spin {{ to {{ transform: rotate(360deg); }} }}
+[class*="st-key-busy_"] [data-testid="stProgress"] > div > div > div > div {{ background-color: #fe7600; }}
 [data-testid="stExpandSidebarButton"] {{
   background: #fe7600; color: #fff !important; border-radius: 10px;
   box-shadow: 0 2px 8px rgba(11,37,69,.25);
@@ -486,15 +517,15 @@ with st.sidebar:
                 help="On: the distance is station → trail → station, so the walks from "
                      "and back to the stations count towards your target. Off: only "
                      "the kilometres on the route count.")
-        mode_label = st.radio("Station ↔ trail access", list(ACCESS_MODES))
+        mode_label = st.radio("Station ↔ trail access", list(ACCESS_MODES),
+                              help="Walking route: the real walk on roads and paths "
+                                   "(the app picks the routing service). Straight line: "
+                                   "instant, an estimate.")
         mode = ACCESS_MODES[mode_label]
 
+        # The app picks the routing service itself: OpenRouteService when a
+        # key is in the Streamlit secrets, else the public Valhalla server.
         api_key = secret_ors_key()
-        if mode == "auto" and not api_key:
-            api_key = st.text_input(
-                "OpenRouteService key (optional)", type="password",
-                help="Without a key the free Valhalla server is used. Free keys: "
-                     "account.heigit.org. Used only for this session; never stored.")
 
         with st.expander("Advanced"):
             if AUTO:
