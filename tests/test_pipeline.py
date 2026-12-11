@@ -1,0 +1,83 @@
+import gpxpy
+import numpy as np
+
+from t2t.export import section_gpx
+from t2t.route import read_route
+from t2t.routing import decode_polyline
+from t2t.segments import build_segments
+from t2t.snap import build_anchors, find_passes
+from t2t.stations import stations_in_buffer
+
+from conftest import ROUTE_STATIONS, make_gpx
+
+
+def test_route_length_and_relief(thames_vertices):
+    r = read_route(make_gpx(thames_vertices))
+    assert 25_000 < r.length_m < 45_000
+    assert r.cum_up[-1] > 0
+    up, dn = r.relief(0.0, r.length_m)
+    assert np.isclose(up, r.cum_up[-1])
+
+
+def test_rte_and_no_elevation(thames_vertices):
+    r = read_route(make_gpx(thames_vertices, ele=False, kind="rte"))
+    assert r.ele is None and r.length_m > 25_000
+    assert any("elevation" in w for w in r.warnings)
+
+
+def test_stations_and_segments(stations, thames_vertices):
+    r = read_route(make_gpx(thames_vertices))
+    near = stations_in_buffer(stations, r, 1500)
+    assert set(ROUTE_STATIONS) <= set(near.name)
+    assert (near.dist_m <= 1500).all()
+    a = build_anchors(r, near, 1500, router=None, detour_factor=1.3)
+    assert a.chainage_m.is_monotonic_increasing
+    segs = build_segments(a, r, target_km=15, tol_km=5)
+    assert len(segs) and (abs(segs.total_km - 15) <= 5).all()
+    assert (segs.run_km > 0).all()
+    # GPX of best option parses and starts / ends at the stations
+    seg = segs.iloc[0]
+    s, e = a.loc[seg.start_anchor], a.loc[seg.end_anchor]
+    g = gpxpy.parse(section_gpx(r, seg.to_dict(), s.to_dict(), e.to_dict()))
+    pts = g.tracks[0].segments[0].points
+    assert np.isclose(pts[0].latitude, s.lat) and np.isclose(pts[-1].longitude, e.lon)
+    assert len(g.waypoints) == 2
+
+
+def test_out_and_back_gives_two_passes(stations, thames_vertices):
+    v = thames_vertices[:3]
+    r = read_route(make_gpx(v + v[::-1][1:]))
+    gb = stations.set_index("name")
+    x, y = r.to_xy.transform(gb.loc["Tilehurst", "lon"], gb.loc["Tilehurst", "lat"])
+    assert len(find_passes(r, x, y, 1500)) == 2
+
+
+def test_polyline_decoder():
+    # Google's documented example, precision 5
+    pts = decode_polyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@", precision=5)
+    assert np.allclose(pts, [(-120.2, 38.5), (-120.95, 40.7), (-126.453, 43.252)])
+
+
+class FakeRouter:
+    """Walking distance = 1.5 x straight line; records calls."""
+    max_matrix_elements = 3000
+
+    def __init__(self):
+        self.calls = 0
+
+    def matrix(self, sources, targets):
+        self.calls += 1
+        s, t = np.array(sources), np.array(targets)
+        dx = (s[:, None, 0] - t[None, :, 0]) * 111_000 * np.cos(np.radians(51.5))
+        dy = (s[:, None, 1] - t[None, :, 1]) * 111_000
+        return 1.5 * np.hypot(dx, dy)
+
+
+def test_routed_anchors_batch_calls(stations, thames_vertices):
+    r = read_route(make_gpx(thames_vertices))
+    near = stations_in_buffer(stations, r, 1500)
+    fr = FakeRouter()
+    a = build_anchors(r, near, 1500, router=fr)
+    assert (a.access_method == "walking route").all()
+    assert fr.calls <= int(np.ceil(near.name.nunique() / 8))  # batched, not per pair
+    assert (a.access_m >= a.straight_m * 1.4).all()

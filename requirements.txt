@@ -1,0 +1,10 @@
+streamlit>=1.40
+streamlit-folium>=0.22
+folium>=0.17
+plotly>=5.20
+gpxpy>=1.6
+shapely>=2.0
+pyproj>=3.6
+numpy>=1.26
+pandas>=2.1
+requests>=2.31
