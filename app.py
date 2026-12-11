@@ -401,7 +401,10 @@ h1, h2, h3, h4 {{ color: #0b2545; letter-spacing: -.01em; }}
 .t2t-home img {{ width: 22px; height: 22px; image-rendering: pixelated; }}
 /* welcome page */
 .st-key-logo_box {{ align-items: center; }}
-.st-key-logo_box img {{ max-width: 190px; }}
+.st-key-logo_box img {{ width: 190px !important; max-width: 100% !important;
+  display: block; margin: 0 auto; }}
+.st-key-logo_box [data-testid="stFullScreenFrame"] {{
+  width: 100%; display: flex; justify-content: center; }}
 .t2t-lead {{ font-size: 1.3rem; line-height: 1.55; color: #0b2545; margin: .3rem 0 1rem; }}
 .t2t-lead strong {{ color: #c85a00; }}
 .st-key-upload_box {{
@@ -440,7 +443,7 @@ h1, h2, h3, h4 {{ color: #0b2545; letter-spacing: -.01em; }}
   .st-key-mode_auto button p, .st-key-mode_pick button p {{ font-size: 1.15rem; }}
   .st-key-mode_auto:hover, .st-key-mode_pick:hover {{ transform: none; }}
   .t2t-lead {{ font-size: 1.15rem; }}
-  .st-key-logo_box img {{ max-width: 130px; }}
+  .st-key-logo_box img {{ width: 130px !important; }}
   h1 {{ font-size: 1.9rem !important; }}
   .st-key-upload_box {{ padding: 1.1rem 1rem 1rem; }}
 }}
@@ -501,7 +504,10 @@ apply_style(page)
 if page == "welcome":
     if LOGO.exists():
         with st.container(key="logo_box"):
-            st.image(str(LOGO), width=190)
+            # width="stretch", not a pixel width: a pixel width makes Streamlit
+            # shrink the file on the server, which blurs it on sharp screens.
+            # The size on screen is set in CSS (.st-key-logo_box).
+            st.image(str(LOGO), width="stretch")
     st.title("Train2Trail: run your route from station to station")
     lead = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", LEAD)
     st.markdown(f'<div class="t2t-lead">{lead}</div>', unsafe_allow_html=True)
