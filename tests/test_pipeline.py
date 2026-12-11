@@ -187,3 +187,17 @@ def test_sections_unique_stations():
     assert not segs.duplicated(["start_station", "end_station"]).any()
     diffs = (segs.total_km - 8).abs().to_numpy()
     assert (np.diff(diffs) >= -1e-9).all()      # closest to the target first
+
+
+def test_sections_window(stations, thames_vertices):
+    """With a fixed window, only sections within target ± window are listed."""
+    from t2t.route import read_route
+    from t2t.snap import build_anchors
+    from t2t.stations import stations_in_buffer
+    from conftest import make_gpx
+    r = read_route(make_gpx(thames_vertices).encode(), name="t")
+    a = build_anchors(r, stations_in_buffer(stations, r, 3000), 3000)
+    allsegs = build_segments(a, r, target_km=15)
+    segs = build_segments(a, r, target_km=15, tol_km=10)
+    assert len(segs) and len(segs) <= len(allsegs)
+    assert ((segs.total_km - 15).abs() <= 10).all()

@@ -2,8 +2,8 @@
 the buttons at the top of the page switch to the other way or load another
 GPX.
 - *Find sections for me*: say how much of the route you want to run. The app
-  lists the station-to-station sections closest to that distance first (the
-  50 closest). Start and finish are always two different stations, and each
+  lists the station-to-station sections within ± 10 km of that distance,
+  closest first (up to 50). Start and finish are always two different stations, and each
   pair of stations is listed once.
 - *Pick my own stations*: press *List stations*, then tick two stations in the
   table. Stations are numbered in order along the route, and the same numbers

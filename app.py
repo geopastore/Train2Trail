@@ -45,6 +45,7 @@ ACCESS_MODES = {
     "Straight line (instant)": "straight",
 }
 CACHE_TTL_S = 24 * 3600
+WINDOW_KM = 10          # Find sections: list sections within target ± this
 
 
 # ---------------------------------------------------------------------------
@@ -588,8 +589,9 @@ with st.form("params"):
             target_km = st.slider(
                 "How much of the route do you want to run? (km)", 1, max_km,
                 min(30, max_km), key=f"target_{route_id}",
-                help="The app lists the station-to-station sections closest to "
-                     "this distance. The slider stops at the length of your route.")
+                help=f"The app lists the station-to-station sections within ± "
+                     f"{WINDOW_KM} km of this distance, closest first. The slider "
+                     "stops at the length of your route.")
     buffer_km = st.slider("Station search radius (km)", 0.5, 10.0, 3.0, 0.5,
                           help="Look for stations within this straight-line distance "
                                "of your route.")
@@ -673,15 +675,17 @@ if not AUTO:
     pick_page(route, route_id, anchors, mode, api_key, basemap, pace, climb, relief_thr)
     st.stop()
 
-segs = build_segments(anchors, route, target_km, None, include_access,
+segs = build_segments(anchors, route, target_km, WINDOW_KM, include_access,
                       min_gap_km, pace, climb)
 
 st.markdown(f"**{anchors.name.nunique()} stations** within {buffer_km:g} km of the "
-            f"route · **{len(segs)} sections**, closest to **{target_km} km** first")
+            f"route · **{len(segs)} sections** within {target_km} ± {WINDOW_KM} km, "
+            "closest first")
 
 if segs.empty:
-    st.warning("No sections found: this needs at least two different stations. "
-               "Try a larger station search radius.")
+    st.warning(f"No sections between two different stations within {target_km} ± "
+               f"{WINDOW_KM} km. Try another distance or a larger station search "
+               "radius.")
     st_folium(make_map(route, anchors, basemap=basemap), height=480,
               use_container_width=True, returned_objects=[])
     st.stop()

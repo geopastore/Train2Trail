@@ -11,7 +11,7 @@ Covers **Great Britain** and **Italy**.
 Upload your own GPX on the start page, then choose one of two ways:
 
 * **Find sections for me**: say how much of the route you want to run and get
-  the station-to-station sections closest to that distance (start and finish
+  the station-to-station sections within ± 10 km of it, closest first (start and finish
   always two different stations, each pair listed once).
 * **Pick my own stations**: list the stations near the route and tick two of
   them, or one for a **round loop** on a closed route. You get the distance,
@@ -37,8 +37,8 @@ sidebar.
    If the route passes the same station twice (loops, out-and-back), each pass
    is a separate option.
    GPX files without elevation get it from the same services (one request).
-3. **Sections**: every pair of two different stations, sorted by how close
-   the total distance (on the route + access) is to the target. When the route
+3. **Sections**: every pair of two different stations whose total distance
+   (on the route + access) is within target ± 10 km, sorted by how close it is. When the route
    passes a station twice, the pass closest to the target is kept. Ascent uses
    a noise threshold. Time is a Naismith-style estimate.
 4. Tick an option in the table to see it on the map and download its GPX.
