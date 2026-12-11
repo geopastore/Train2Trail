@@ -158,3 +158,32 @@ def test_pick_sub_route_reverse_and_loop(thames_vertices):
          "chainage_m": whole.length_m, "join_lon": whole.lon[0],
          "join_lat": whole.lat[0]}))
     assert len(gpx.tracks[0].segments[0].points) > 10
+
+
+def test_sections_unique_stations():
+    """No section starts and ends at the same station, and each pair is listed once,
+    even when the route passes a station twice (loop / out-and-back)."""
+    import numpy as np
+    import pandas as pd
+    from t2t.route import read_route
+    from t2t.snap import build_anchors
+    from t2t.stations import drop_duplicate_stations, stations_in_buffer
+
+    # out-and-back: east 10 km then back west, so every station is passed twice
+    lons = list(np.linspace(-1.0, -0.86, 40)) + list(np.linspace(-0.86, -1.0, 40))
+    pts = "".join(f'<trkpt lat="51.5" lon="{x:.5f}"/>' for x in lons)
+    gpx = (f'<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>'
+           f'{pts}</trkseg></trk></gpx>').encode()
+    r = read_route(gpx, name="oab")
+    st = pd.DataFrame({"name": ["A", "B", "C", "B"], "code": ["1", "2", "3", "9"],
+                       "country": ["GB"] * 4, "lat": [51.503, 51.497, 51.502, 51.4971],
+                       "lon": [-0.98, -0.94, -0.91, -0.9401]})
+    st = drop_duplicate_stations(st)
+    assert len(st) == 3                         # the second "B" is the same station
+    a = build_anchors(r, stations_in_buffer(st, r, 1500), 1500)
+    assert len(a) == 6                          # 3 stations x 2 passes
+    segs = build_segments(a, r, target_km=8)    # no tolerance: everything, sorted
+    assert not (segs.start_station == segs.end_station).any()
+    assert not segs.duplicated(["start_station", "end_station"]).any()
+    diffs = (segs.total_km - 8).abs().to_numpy()
+    assert (np.diff(diffs) >= -1e-9).all()      # closest to the target first

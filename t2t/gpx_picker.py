@@ -140,3 +140,9 @@ def gpx_picker() -> PickedFile | None:
 
 def clear():
     st.session_state.pop(STORE, None)
+
+
+def current() -> PickedFile | None:
+    """The last file received, without showing the picker."""
+    got = st.session_state.get(STORE)
+    return PickedFile(got["name"], got["data"]) if got else None

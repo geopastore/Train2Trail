@@ -16,7 +16,27 @@ DATA = Path(__file__).resolve().parent.parent / "data" / "stations.csv"
 def load_stations(path: Path | str = DATA) -> pd.DataFrame:
     """Columns: name, code, country, lat, lon (built by scripts/build_stations.py)."""
     df = pd.read_csv(path, dtype={"code": str})
-    return df.dropna(subset=["lat", "lon"]).reset_index(drop=True)
+    df = df.dropna(subset=["lat", "lon"]).reset_index(drop=True)
+    return drop_duplicate_stations(df)
+
+
+def drop_duplicate_stations(df: pd.DataFrame, within_m: float = 1000) -> pd.DataFrame:
+    """One row per station: the sources list a few stations twice (two codes,
+    same name, same place). Same name and country within `within_m` = same."""
+    keep = np.ones(len(df), bool)
+    dup = df.duplicated(["name", "country"], keep=False)
+    for _, g in df[dup].groupby(["name", "country"]):
+        kept = []
+        for i, r in g.iterrows():
+            for k in kept:
+                dy = (r.lat - df.at[k, "lat"]) * 111_000
+                dx = (r.lon - df.at[k, "lon"]) * 111_000 * np.cos(np.radians(r.lat))
+                if np.hypot(dx, dy) <= within_m:
+                    keep[i] = False
+                    break
+            else:
+                kept.append(i)
+    return df[keep].reset_index(drop=True)
 
 
 def stations_in_buffer(stations: pd.DataFrame, route: Route,

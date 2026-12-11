@@ -1,7 +1,10 @@
-**Two modes.** Choose one on the start page; *← Change mode* in the sidebar
-takes you back.
-- *Find sections for me*: you set a distance, and the app lists every
-  station-to-station section of that length.
+**Two ways to choose the stations.** After you upload your GPX, choose one;
+the buttons at the top of the page switch to the other way or load another
+GPX.
+- *Find sections for me*: say how much of the route you want to run. The app
+  lists the station-to-station sections closest to that distance first (the
+  50 closest). Start and finish are always two different stations, and each
+  pair of stations is listed once.
 - *Pick my own stations*: press *List stations*, then tick two stations in the
   table. Stations are numbered in order along the route, and the same numbers
   appear on the map. A station the route passes twice (a loop, or an
@@ -11,12 +14,14 @@ takes you back.
   - *Run in the opposite direction*: by default you run in the direction of
     the GPX. Switch this on to run the other way.
 
-**Distance and tolerance** (Find sections only). Sections are kept when their
-distance is within target ± tolerance. The slider stops at the length of your
-route.
+**How much of the route do you want to run?** (Find sections only). Your
+target distance. The slider stops at the length of your route.
 
-**Buffer zone.** Only stations within this straight-line distance of the route
-are considered. A larger zone finds more stations but can add longer walks.
+**Station search radius.** Only stations within this straight-line distance of
+the route are considered. A larger radius finds more stations but can add
+longer walks.
+
+The other settings are under *More settings*.
 
 **Include the walk to and from the stations** (Find sections only). On: the distance is
 station → trail → station, so the walks count towards your target. Off: only
@@ -30,7 +35,6 @@ the kilometres on the route count, and the walks come on top.
 If a routing service does not answer, the app falls back to a straight line
 and tells you.
 
-**Advanced**
 - *Ignore pairs closer than* (Find sections only): skips station pairs that are less than this far
   apart along the route, such as two stations at the same spot.
 - *Flat pace*: your running pace on flat ground, in min/km.

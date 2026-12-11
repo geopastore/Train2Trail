@@ -8,10 +8,11 @@ option downloads as one GPX file: **station → trail → station**.
 
 Covers **Great Britain** and **Italy**.
 
-Two modes, chosen on the start page:
+Upload your own GPX on the start page, then choose one of two ways:
 
-* **Find sections for me**: set a distance and get every station-to-station
-  section of that length.
+* **Find sections for me**: say how much of the route you want to run and get
+  the station-to-station sections closest to that distance (start and finish
+  always two different stations, each pair listed once).
 * **Pick my own stations**: list the stations near the route and tick two of
   them, or one for a **round loop** on a closed route. You get the distance,
   ascent, a time estimate and the GPX, in either direction.
@@ -23,7 +24,8 @@ sidebar.
 
 ## How it works
 
-1. **Buffer zone**: stations within a straight-line distance of the route are kept.
+1. **Station search radius**: stations within a straight-line distance of the
+   route are kept.
 2. **Access**: each station is joined to the route either
    * by a straight line × detour factor (instant), or
    * by a real **walking route** on roads and paths (OpenStreetMap):
@@ -31,13 +33,14 @@ sidebar.
      back to the public Valhalla server (no key, no sign-up) if ORS fails or
      its daily quota runs out. There is one batched request per few stations,
      not one per pair. Results are shared between visitors for 24 h, so
-     the same route and buffer zone is only computed once a day.
+     the same route and radius is only computed once a day.
    If the route passes the same station twice (loops, out-and-back), each pass
    is a separate option.
    GPX files without elevation get it from the same services (one request).
-3. **Sections**: every pair of station approaches whose total distance (on the
-   route + access) falls within *target ± tolerance*. Ascent uses a noise
-   threshold. Time is a Naismith-style estimate.
+3. **Sections**: every pair of two different stations, sorted by how close
+   the total distance (on the route + access) is to the target. When the route
+   passes a station twice, the pass closest to the target is kept. Ascent uses
+   a noise threshold. Time is a Naismith-style estimate.
 4. Tick an option in the table to see it on the map and download its GPX.
    In *Pick my own stations*, step 3 is skipped: the section between the
    stations you tick is cut out of the route (reversed or wrapped around a
@@ -67,7 +70,7 @@ Tests: `pip install pytest && pytest -q tests`
 ```
 app.py                    Streamlit UI
 t2t/route.py              GPX (tracks or routes) -> local projection, chainage, ascent
-t2t/stations.py           station list, buffer-zone filter
+t2t/stations.py           station list, search-radius filter
 t2t/snap.py               passes of the route near each station, access distances
 t2t/routing.py            OpenRouteService / Valhalla walking routes
 t2t/segments.py           station-pair enumeration and scoring
