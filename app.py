@@ -28,7 +28,11 @@ ICON = ASSETS / "icon.png"   # optional square mark: browser tab + page corner
 st.set_page_config(page_title="Train2Trail",
                    page_icon=str(ICON if ICON.exists() else LOGO)
                    if (ICON.exists() or LOGO.exists()) else "🚆",
-                   layout="wide")
+                   layout="wide",
+                   # Once a mode is chosen the upload and settings live in the
+                   # sidebar, so open it, also on phones where it starts closed.
+                   initial_sidebar_state=("expanded" if st.session_state.get("app_mode")
+                                          else "auto"))
 if ICON.exists():
     st.logo(str(ICON), size="large")
 
@@ -299,6 +303,12 @@ def apply_style(page):
               url("app/static/{bg}") center / cover fixed;
 }}
 [data-testid="stHeader"] {{ background: transparent; }}
+/* the button that reopens the sidebar: easy to spot, mainly on phones */
+[data-testid="stExpandSidebarButton"] {{
+  background: #fe7600; color: #fff !important; border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(11,37,69,.25);
+}}
+[data-testid="stExpandSidebarButton"] svg {{ color: #fff; fill: #fff; }}
 [data-testid="stMainBlockContainer"] {{
   background: rgba(255,255,255,.88);
   backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
@@ -403,7 +413,10 @@ with st.sidebar:
         st.rerun()
     st.caption("Mode: **" + ("Find sections for me" if AUTO else "Pick my own stations")
                + "**")
-    upload = st.file_uploader("GPX route", type=["gpx"])
+    # No type filter: phones (iOS and Android) don't know the .gpx file type,
+    # so a ".gpx" filter greys out every GPX file in the phone's file picker.
+    # The extension is checked here instead.
+    upload = st.file_uploader("GPX route", help="A .gpx file: a track or a route.")
 
     # Read the GPX first (local parsing only, no web request) so the distance
     # slider can stop at the route length.
@@ -411,11 +424,15 @@ with st.sidebar:
     if upload is not None:
         data = upload.getvalue()
         route_id = hashlib.sha1(data).hexdigest()
-        try:
-            route = get_route(data, upload.name,
-                              st.session_state.get("relief_thr", 5.0))
-        except Exception as e:
-            read_error = e
+        if not upload.name.lower().endswith((".gpx", ".xml")):
+            read_error = f"“{upload.name}” is not a GPX file. Choose a file ending in .gpx."
+            route_id = None
+        else:
+            try:
+                route = get_route(data, upload.name,
+                                  st.session_state.get("relief_thr", 5.0))
+            except Exception as e:
+                read_error = e
     max_km = max(2, math.ceil(route.length_m / 1000)) if route is not None else 120
 
     target_km, tol_km, include_access, min_gap_km = 30, 5, True, 1.0
@@ -497,6 +514,8 @@ if upload is None:
             "and press **List stations**.\n"
             "3. Tick two stations in the table, or one for a **round loop**. You get "
             "the distance, the time estimate and the GPX: station → trail → station.")
+    st.caption("📱 On a phone, the upload and the settings are in the side menu: "
+               "tap the orange **»** button at the top left.")
     st.markdown(CREDITS)
     st.caption(PHOTO_CREDIT)
     st.stop()
