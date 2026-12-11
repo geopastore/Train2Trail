@@ -8,6 +8,19 @@ option downloads as one GPX file: **station → trail → station**.
 
 Covers **Great Britain** and **Italy**.
 
+Two modes, chosen on the start page:
+
+* **Find sections for me**: set a distance and get every station-to-station
+  section of that length.
+* **Pick my own stations**: list the stations near the route and tick two of
+  them, or one for a **round loop** on a closed route. You get the distance,
+  ascent, a time estimate and the GPX, in either direction.
+
+The app sends no requests to the routing services until you press the
+button (**Find sections** or **List stations**). The settings are explained
+in [docs/advanced.md](docs/advanced.md), which is also shown in the app's
+sidebar.
+
 ## How it works
 
 1. **Buffer zone**: stations within a straight-line distance of the route are kept.
@@ -26,6 +39,9 @@ Covers **Great Britain** and **Italy**.
    route + access) falls within *target ± tolerance*. Ascent uses a noise
    threshold. Time is a Naismith-style estimate.
 4. Tick an option in the table to see it on the map and download its GPX.
+   In *Pick my own stations*, step 3 is skipped: the section between the
+   stations you tick is cut out of the route (reversed or wrapped around a
+   loop if needed) and measured directly.
 
 ## Run locally
 
@@ -55,6 +71,8 @@ t2t/stations.py           station list, buffer-zone filter
 t2t/snap.py               passes of the route near each station, access distances
 t2t/routing.py            OpenRouteService / Valhalla walking routes
 t2t/segments.py           station-pair enumeration and scoring
+t2t/pick.py               hand-picked sections: reverse direction, round loops
+docs/advanced.md          settings manual (shown in the app)
 t2t/export.py             GPX writer
 t2t/plot.py               folium map (OpenTopoMap etc.) and elevation profile
 scripts/build_stations.py rebuilds data/stations.csv

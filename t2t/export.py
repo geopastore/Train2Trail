@@ -28,7 +28,9 @@ def section_gpx(route: Route, seg: dict, start: dict, end: dict,
     title = f"{seg['start_station']} to {seg['end_station']}"
     g.name = title
     g.description = (f"{seg['total_km']} km total ({seg['run_km']} km on the route, "
-                     f"{seg['access_km']} km station access), ascent {seg['ascent_m']} m")
+                     f"{seg['access_km']} km station access)"
+                     + (f", ascent {seg['ascent_m']} m" if seg.get('ascent_m') is not None
+                        else ""))
 
     for st, label in ((start, "Start"), (end, "Finish")):
         g.waypoints.append(gpxpy.gpx.GPXWaypoint(

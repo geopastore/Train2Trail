@@ -16,7 +16,8 @@ from t2t.export import safe_filename, section_gpx
 from t2t.plot import BASEMAPS, elevation_profile, make_map
 from t2t.route import read_route, with_elevation
 from t2t.routing import make_router
-from t2t.segments import build_segments
+from t2t.pick import is_loop, loop_gap_m, sub_route
+from t2t.segments import build_segments, estimate_time_h
 from t2t.snap import build_anchors
 from t2t.stations import load_stations, stations_in_buffer
 
@@ -154,16 +155,179 @@ def fmt_h(h):
     return f"{int(h)}:{int(round((h % 1) * 60)):02d}"
 
 
+def pick_page(route, route_id, anchors, mode, api_key, basemap, pace, climb, relief_thr):
+    """Pick-my-own-stations mode: tick two stations (or one for a round loop)."""
+    # one number per station, in order along the route; a station the route
+    # passes more than once keeps its number and gets one row per pass
+    first = anchors.groupby(["name", "lon", "lat"], sort=False).chainage_m.min()
+    order = first.sort_values().index
+    numbers = {k: n + 1 for n, k in enumerate(order)}
+    no = [numbers[(r["name"], r.lon, r.lat)] for _, r in anchors.iterrows()]
+
+    st.markdown(f"**{len(numbers)} stations** in the buffer zone"
+                + (f" ({len(anchors)} passes along the route)"
+                   if len(anchors) > len(numbers) else ""))
+
+    loop_ok = is_loop(route)
+    c = st.columns(2)
+    round_loop = c[0].toggle(
+        "Round loop: start and finish at the same station", disabled=not loop_ok,
+        help="Run the whole loop from one station back to it. Tick one station."
+             if loop_ok else
+             f"Only for routes that end where they start. This one ends "
+             f"{loop_gap_m(route) / 1000:.1f} km from its start.")
+    reverse = c[1].toggle("Run in the opposite direction",
+                          help="By default you run in the direction of the GPX.")
+    need = 1 if round_loop else 2
+
+    table = pd.DataFrame({
+        "#": no,
+        "Station": anchors.name,
+        "km along route": (anchors.chainage_m / 1000).round(1),
+        "Walk to trail km": (anchors.access_m / 1000).round(2),
+    })
+    left, right = st.columns([5, 6], gap="medium")
+    with left:
+        st.caption("Tick **one station** for a round loop." if round_loop else
+                   "Tick **two stations**: the run goes between them.")
+        event = st.dataframe(table, hide_index=True, on_select="rerun",
+                             selection_mode="multi-row",
+                             height=min(520, 35 * (len(table) + 1) + 3),
+                             key=f"pick_{route_id}_{len(anchors)}_{need}")
+        rows = list(event.selection.rows)
+
+    picked_keys = {(anchors.loc[r, "name"], anchors.loc[r, "lon"], anchors.loc[r, "lat"])
+                   for r in rows}
+    if len(rows) != need:
+        with right:
+            if len(rows) > need:
+                st.warning(f"Tick only {need} station{'s' if need > 1 else ''}. "
+                           "Untick the extra ones.")
+            st_folium(make_map(route, anchors, basemap=basemap, numbers=numbers,
+                               picked=picked_keys),
+                      height=480, use_container_width=True, returned_objects=[],
+                      key=f"pickmap_{len(rows)}")
+        return
+
+    # build the section as its own route
+    if round_loop:
+        s = e = anchors.loc[rows[0]]
+        sec = sub_route(route, s.chainage_m, None, reverse, relief_thr)
+    else:
+        a, b = sorted((anchors.loc[r] for r in rows), key=lambda r: r.chainage_m)
+        if a.chainage_m == b.chainage_m:
+            with right:
+                st.warning("These two rows join the route at the same point. "
+                           "Pick two different places.")
+            return
+        s, e = (b, a) if reverse else (a, b)
+        sec = sub_route(route, a.chainage_m, b.chainage_m, reverse, relief_thr)
+
+    run_km = sec.length_m / 1000
+    access_km = (s.access_m + e.access_m) / 1000
+    total_km = run_km + access_km
+    up = float(sec.cum_up[-1]) if sec.cum_up is not None else float("nan")
+    dn = float(sec.cum_down[-1]) if sec.cum_down is not None else float("nan")
+    hours = float(estimate_time_h(total_km, up, pace, climb))
+    seg = {"start_station": s["name"], "end_station": e["name"],
+           "run_km": round(run_km, 2), "access_km": round(access_km, 2),
+           "total_km": round(total_km, 2),
+           "ascent_m": None if up != up else int(round(up)),
+           "descent_m": None if dn != dn else int(round(dn))}
+
+    with left:
+        m = st.columns(3)
+        m[0].metric("Total", f"{total_km:.1f} km")
+        m[1].metric("On the route", f"{run_km:.1f} km")
+        m[2].metric("Walks to/from stations", f"{access_km:.1f} km")
+        m = st.columns(3)
+        if seg["ascent_m"] is not None:
+            m[0].metric("Ascent", f"{seg['ascent_m']:,} m")
+            m[1].metric("Descent", f"{seg['descent_m']:,} m")
+        m[2].metric("Estimated time", fmt_h(hours))
+
+    with right:
+        legs = get_legs(mode, api_key, s, e)
+        st_folium(make_map(route, anchors, legs=legs, basemap=basemap, numbers=numbers,
+                           picked=picked_keys, section=(sec.lon, sec.lat, s, e)),
+                  height=440, use_container_width=True, returned_objects=[],
+                  key=f"pickmap_sel_{'_'.join(map(str, rows))}_{reverse}_{round_loop}")
+        start = {**s.to_dict(), "chainage_m": 0.0}
+        end = {**e.to_dict(), "chainage_m": sec.length_m}
+        gpx = section_gpx(sec, seg, start, end, *legs)
+        label = (f"{s['name']} round loop" if round_loop
+                 else f"{s['name']} → {e['name']}")
+        st.download_button(f"⬇️ Download GPX: {label}", gpx,
+                           file_name=safe_filename(seg), mime="application/gpx+xml",
+                           type="primary", on_click="ignore", width="stretch")
+        if mode == "straight":
+            st.caption("Walks to and from the stations are straight lines in this mode. "
+                       "Choose a walking-route mode to get them along roads and paths.")
+
+    fig = elevation_profile(sec)
+    if fig is not None:
+        st.plotly_chart(fig, width="stretch")
+
+
+# ---------------------------------------------------------------------------
+# start page: choose a mode
+# ---------------------------------------------------------------------------
+MANUAL = Path(__file__).parent / "docs" / "advanced.md"
+INTRO = (
+    "This app helps you plan running adventures without a car. It was first "
+    "built for race and FKT recces: pick a section of a trail, then get on and "
+    "off the train as close to the path as possible.")
+CREDITS = (
+    "Stations currently available: Great Britain and Italy.\n\n"
+    "Created by G. Pastore ([guidopastore93@gmail.com]"
+    "(mailto:guidopastore93@gmail.com)) with Claude AI. "
+    "Please report any bugs to the developer.")
+
+app_mode = st.session_state.get("app_mode")
+if app_mode is None:
+    if LOGO.exists():
+        with st.sidebar:
+            st.image(str(LOGO), width="stretch")
+    st.header("T2T: run a trail from station to station")
+    st.markdown(INTRO)
+    st.markdown("#### How do you want to plan?")
+    a, b = st.columns(2, gap="medium")
+    with a, st.container(border=True):
+        st.markdown(
+            "**🔎 Find sections for me**\n\n"
+            "Choose a distance. The app lists every station-to-station section "
+            "of that length along your route.")
+        if st.button("Find sections for me", type="primary", width="stretch"):
+            st.session_state["app_mode"] = "auto"
+            st.rerun()
+    with b, st.container(border=True):
+        st.markdown(
+            "**📍 Pick my own stations**\n\n"
+            "See the stations near your route and choose two of them, or one "
+            "for a round loop. The app gives the distance and the GPX.")
+        if st.button("Pick my own stations", type="primary", width="stretch"):
+            st.session_state["app_mode"] = "pick"
+            st.rerun()
+    st.markdown(CREDITS)
+    st.stop()
+
+AUTO = app_mode == "auto"
+
+
 # ---------------------------------------------------------------------------
 # sidebar
 # ---------------------------------------------------------------------------
-MANUAL = Path(__file__).parent / "docs" / "advanced.md"
-
 with st.sidebar:
     if LOGO.exists():
-        st.image(str(LOGO), use_container_width=True)
+        st.image(str(LOGO), width="stretch")
     else:
         st.title("🚆 Train2Trail")
+    if st.button("← Change mode", width="stretch"):
+        st.session_state["app_mode"] = None
+        st.session_state.pop("run", None)
+        st.rerun()
+    st.caption("Mode: **" + ("Find sections for me" if AUTO else "Pick my own stations")
+               + "**")
     upload = st.file_uploader("GPX route", type=["gpx"])
 
     # Read the GPX first (local parsing only, no web request) so the distance
@@ -179,19 +343,23 @@ with st.sidebar:
             read_error = e
     max_km = max(2, math.ceil(route.length_m / 1000)) if route is not None else 120
 
+    target_km, tol_km, include_access, min_gap_km = 30, 5, True, 1.0
     with st.form("params"):
-        target_km = st.slider("Distance you want to run (km)", 1, max_km,
-                              min(30, max_km), key=f"target_{route_id}",
-                              help="The slider stops at the length of the uploaded route.")
-        tol_km = st.slider("Tolerance (± km)", 1, 20, 5)
+        if AUTO:
+            target_km = st.slider("Distance you want to run (km)", 1, max_km,
+                                  min(30, max_km), key=f"target_{route_id}",
+                                  help="The slider stops at the length of the uploaded "
+                                       "route.")
+            tol_km = st.slider("Tolerance (± km)", 1, 20, 5)
         buffer_km = st.slider("Buffer zone (km)", 0.5, 10.0, 3.0, 0.5,
                               help="Keep stations within this straight-line distance "
                                    "of the route.")
-        include_access = st.checkbox(
-            "Include the walk to and from the stations in the distance", True,
-            help="On: the distance is station → trail → station, so the walks from "
-                 "and back to the stations count towards your target. Off: only the "
-                 "kilometres on the route count.")
+        if AUTO:
+            include_access = st.checkbox(
+                "Include the walk to and from the stations in the distance", True,
+                help="On: the distance is station → trail → station, so the walks from "
+                     "and back to the stations count towards your target. Off: only "
+                     "the kilometres on the route count.")
         mode_label = st.radio("Station ↔ trail access", list(ACCESS_MODES))
         mode = ACCESS_MODES[mode_label]
 
@@ -203,9 +371,10 @@ with st.sidebar:
                      "account.heigit.org. Used only for this session; never stored.")
 
         with st.expander("Advanced"):
-            min_gap_km = st.number_input(
-                "Ignore pairs closer than (km)", 0.0, 50.0, 1.0,
-                help="Skip station pairs less than this far apart along the route.")
+            if AUTO:
+                min_gap_km = st.number_input(
+                    "Ignore pairs closer than (km)", 0.0, 50.0, 1.0,
+                    help="Skip station pairs less than this far apart along the route.")
             pace = st.number_input("Flat pace (min/km)", 3.0, 20.0, 7.0, 0.5,
                                    help="Your running pace on flat ground.")
             climb = st.number_input("Extra minutes per 100 m climb", 0.0, 30.0, 6.0, 0.5,
@@ -216,8 +385,8 @@ with st.sidebar:
             relief_thr = st.number_input(
                 "Elevation noise threshold (m)", 0.0, 30.0, 5.0, 1.0, key="relief_thr",
                 help="Ups and downs smaller than this are treated as GPS noise.")
-        submitted = st.form_submit_button("Find sections", type="primary",
-                                          use_container_width=True)
+        submitted = st.form_submit_button("Find sections" if AUTO else "List stations",
+                                          type="primary", width="stretch")
 
     basemap = st.selectbox("Base map", list(BASEMAPS))
 
@@ -226,9 +395,9 @@ with st.sidebar:
             st.markdown(MANUAL.read_text(encoding="utf-8"))
 
 # The search (and every web request it makes) starts only when the button is
-# pressed, and only for the route that was loaded when it was pressed.
+# pressed, and only for the route and mode that were loaded when it was pressed.
 if submitted and route_id:
-    st.session_state["run"] = route_id
+    st.session_state["run"] = (app_mode, route_id)
 
 
 # ---------------------------------------------------------------------------
@@ -236,27 +405,30 @@ if submitted and route_id:
 # ---------------------------------------------------------------------------
 if upload is None:
     st.header("T2T: run a trail from station to station")
-    st.markdown(
-        "This app helps you plan running adventures without a car. It was first "
-        "built for race and FKT recces: pick a section of a trail, then get on and "
-        "off the train as close to the path as possible.\n\n"
-        "1. Upload a GPX route (a long-distance path, a planned route or a recorded "
-        "track).\n"
-        "2. Choose how far you want to run, with a tolerance, and how far from the "
-        "route a station may be (the **buffer zone**).\n"
-        "3. Press **Find sections**, tick an option in the table to see it on the map, "
-        "and download its GPX: station → trail → station.\n\n"
-        "Stations currently available: Great Britain and Italy.\n\n"
-        "Created by G. Pastore ([guidopastore93@gmail.com]"
-        "(mailto:guidopastore93@gmail.com)) with Claude AI. "
-        "Please report any bugs to the developer.")
+    if AUTO:
+        st.markdown(
+            "1. Upload a GPX route (a long-distance path, a planned route or a recorded "
+            "track).\n"
+            "2. Choose how far you want to run, with a tolerance, and how far from the "
+            "route a station may be (the **buffer zone**).\n"
+            "3. Press **Find sections**, tick an option in the table to see it on the "
+            "map, and download its GPX: station → trail → station.")
+    else:
+        st.markdown(
+            "1. Upload a GPX route (a long-distance path, a planned route or a recorded "
+            "track).\n"
+            "2. Choose how far from the route a station may be (the **buffer zone**) "
+            "and press **List stations**.\n"
+            "3. Tick two stations in the table, or one for a **round loop**. You get "
+            "the distance, the time estimate and the GPX: station → trail → station.")
+    st.markdown(CREDITS)
     st.stop()
 
 if read_error is not None or route is None:
     st.error(f"Could not read this GPX: {read_error}")
     st.stop()
 
-run = st.session_state.get("run") == route_id
+run = st.session_state.get("run") == (app_mode, route_id)
 if run:
     route = add_elevation(route, route_id, relief_thr, mode, api_key)
 
@@ -272,13 +444,14 @@ for w in route.warnings:
 if not run:
     st_folium(make_map(route, basemap=basemap), height=480,
               use_container_width=True, returned_objects=[])
-    st.info("Set your options in the sidebar and press **Find sections**.")
+    st.info("Set your options in the sidebar and press **"
+            + ("Find sections" if AUTO else "List stations") + "**.")
     st.stop()
 
 anchors = get_anchors(route, route_id, buffer_km * 1000, mode, api_key, detour)
-if anchors.empty or anchors.name.nunique() < 1 or len(anchors) < 2:
-    st.warning(f"Fewer than two station approaches within {buffer_km} km of the route. "
-               "Try a larger buffer zone.")
+if anchors.empty or (AUTO and len(anchors) < 2):
+    st.warning(("No stations" if anchors.empty else "Fewer than two station approaches")
+               + f" within {buffer_km} km of the route. Try a larger buffer zone.")
     st_folium(make_map(route, anchors, basemap=basemap), height=480,
               use_container_width=True, returned_objects=[])
     st.stop()
@@ -292,6 +465,10 @@ if used:
 if failed.any():
     st.caption(f"⚠️ {failed.sum()} station(s) use straight-line access (× detour "
                "factor) because the routing service did not answer. Try again later.")
+
+if not AUTO:
+    pick_page(route, route_id, anchors, mode, api_key, basemap, pace, climb, relief_thr)
+    st.stop()
 
 segs = build_segments(anchors, route, target_km, tol_km, include_access,
                       min_gap_km, pace, climb)
@@ -339,7 +516,7 @@ with right:
         st.download_button(f"⬇️ Download GPX: {seg.start_station} → {seg.end_station}",
                            gpx, file_name=safe_filename(seg.to_dict()),
                            mime="application/gpx+xml", type="primary",
-                           on_click="ignore", use_container_width=True)
+                           on_click="ignore", width="stretch")
         if mode == "straight":
             st.caption("Access legs are straight lines in this mode. Choose a walking-route "
                        "mode to get them along roads and paths.")
@@ -351,7 +528,7 @@ fig = elevation_profile(route,
                         *(anchors.loc[[seg.start_anchor, seg.end_anchor], "chainage_m"]
                           if rows else (None, None)))
 if fig is not None:
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
 
 st.caption(
     "Stations: [uk-railway-stations](https://github.com/davwheat/uk-railway-stations) and "

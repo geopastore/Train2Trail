@@ -127,3 +127,34 @@ def test_elevation_lookup(thames_vertices):
     assert r.ele is None
     r2 = with_elevation(r, FallbackRouter([FakeRouter()]).elevation)
     assert r2.ele is not None and r2.cum_up[-1] > 0 and r.ele is None
+
+
+def test_pick_sub_route_reverse_and_loop(thames_vertices):
+    from t2t.pick import is_loop, sub_route
+
+    route = read_route(make_gpx(thames_vertices))
+    assert not is_loop(route)
+    fwd = sub_route(route, 2000, 8000)
+    rev = sub_route(route, 8000, 2000, reverse=True)
+    assert abs(fwd.length_m - 6000) < 1 and abs(rev.length_m - 6000) < 1
+    assert np.isclose(fwd.lon[0], rev.lon[-1]) and np.isclose(fwd.lat[-1], rev.lat[0])
+    # ascent one way is descent the other way
+    assert abs(fwd.cum_up[-1] - rev.cum_down[-1]) < 6
+
+    loop = read_route(make_gpx(thames_vertices[:3] + thames_vertices[:3][::-1][1:]
+                               + [thames_vertices[0]]))
+    # out-and-back is closed: start == end
+    assert is_loop(loop)
+    c = 3000.0
+    whole = sub_route(loop, c, None)
+    assert abs(whole.length_m - loop.length_m) < 1
+    assert np.isclose(whole.lon[0], whole.lon[-1]) and np.isclose(whole.lat[0], whole.lat[-1])
+    gpx = gpxpy.parse(section_gpx(
+        whole, {"start_station": "A", "end_station": "A", "run_km": 1, "access_km": 0,
+                "total_km": 1, "ascent_m": None},
+        {"name": "A", "lon": whole.lon[0], "lat": whole.lat[0], "chainage_m": 0.0,
+         "join_lon": whole.lon[0], "join_lat": whole.lat[0]},
+        {"name": "A", "lon": whole.lon[0], "lat": whole.lat[0],
+         "chainage_m": whole.length_m, "join_lon": whole.lon[0],
+         "join_lat": whole.lat[0]}))
+    assert len(gpx.tracks[0].segments[0].points) > 10
