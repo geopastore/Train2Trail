@@ -1,6 +1,8 @@
 [theme]
 primaryColor = "#fe7600"
 textColor = "#0b2545"
+baseRadius = "0.6rem"
 
 [server]
 maxUploadSize = 50
+enableStaticServing = true

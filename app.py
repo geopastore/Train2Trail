@@ -282,33 +282,108 @@ CREDITS = (
     "Created by G. Pastore ([guidopastore93@gmail.com]"
     "(mailto:guidopastore93@gmail.com)) with Claude AI. "
     "Please report any bugs to the developer.")
+PHOTO_CREDIT = ("Background photos: [Il chiodo e il Martello]"
+                "(https://www.instagram.com/ilchiodoeilmartello/)")
+HOME_URL = "https://geopastore.github.io/"
+
+# Background photo per page, served from static/ (enableStaticServing).
+BACKGROUNDS = {None: "bg_start.jpg", "auto": "bg_auto.jpg", "pick": "bg_pick.jpg"}
+
+
+def apply_style(page):
+    """Frosted alpine: faded photo behind the page, frosted white panels on top."""
+    bg = BACKGROUNDS.get(page, "bg_start.jpg")
+    st.markdown(f"""<style>
+.stApp {{
+  background: linear-gradient(rgba(246,248,250,.30), rgba(246,248,250,.30)),
+              url("app/static/{bg}") center / cover fixed;
+}}
+[data-testid="stHeader"] {{ background: transparent; }}
+[data-testid="stMainBlockContainer"] {{
+  background: rgba(255,255,255,.88);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  border-radius: 18px; margin-top: 3.2rem; max-width: 1240px; margin-bottom: 2rem;
+  padding: 2rem 2.4rem 2.2rem;
+  box-shadow: 0 6px 30px rgba(11,37,69,.12);
+}}
+[data-testid="stSidebar"] > div:first-child {{
+  background: linear-gradient(rgba(255,255,255,.86), rgba(255,255,255,.86)),
+              url("app/static/bg_sidebar.jpg") center / cover;
+}}
+h1, h2, h3, h4 {{ color: #0b2545; letter-spacing: -.01em; }}
+[data-testid="stForm"], [data-testid="stExpander"] details {{
+  background: rgba(255,255,255,.72); border-radius: 12px;
+}}
+[data-testid="stMetric"] {{
+  background: rgba(11,37,69,.045); border-radius: 12px; padding: .6rem .8rem;
+}}
+/* the two mode cards: same height, button at the bottom */
+[data-testid="stColumn"]:has(.st-key-mode_auto) > div,
+[data-testid="stColumn"]:has(.st-key-mode_pick) > div {{ height: 100%; }}
+[data-testid="stLayoutWrapper"]:has(> .st-key-mode_auto),
+[data-testid="stLayoutWrapper"]:has(> .st-key-mode_pick) {{ flex: 1 1 auto; }}
+.st-key-mode_auto, .st-key-mode_pick {{
+  height: 100%; background: rgba(255,255,255,.95); border-radius: 14px;
+  border: 1px solid #e6e2da !important; padding: 1.1rem 1.2rem 1.2rem;
+  transition: box-shadow .15s, transform .15s;
+}}
+.st-key-mode_auto:hover, .st-key-mode_pick:hover {{
+  box-shadow: 0 6px 18px rgba(11,37,69,.14); transform: translateY(-1px);
+}}
+.st-key-mode_auto > div:last-child, .st-key-mode_pick > div:last-child {{ margin-top: auto; }}
+.t2t-home {{
+  display: flex; align-items: center; gap: .55rem; text-decoration: none !important;
+  color: #0b2545 !important; font-weight: 600; font-size: .9rem;
+  padding: .45rem .8rem; border-radius: 10px; border: 1px solid #d9dde3;
+  background: rgba(255,255,255,.9); width: fit-content;
+}}
+.t2t-home:hover {{ border-color: #fe7600; }}
+.t2t-home img {{ width: 22px; height: 22px; image-rendering: pixelated; }}
+</style>""", unsafe_allow_html=True)
+
+
+def home_link():
+    st.markdown(f'<a class="t2t-home" href="{HOME_URL}" target="_blank">'
+                '<img src="app/static/geopastore.png" alt="">'
+                'geopastore.github.io</a>', unsafe_allow_html=True)
+
+
+def sidebar_footer():
+    st.divider()
+    home_link()
+    st.caption(PHOTO_CREDIT)
+
 
 app_mode = st.session_state.get("app_mode")
+apply_style(app_mode)
 if app_mode is None:
-    if LOGO.exists():
-        with st.sidebar:
+    with st.sidebar:
+        if LOGO.exists():
             st.image(str(LOGO), width="stretch")
-    st.header("T2T: run a trail from station to station")
+        sidebar_footer()
+    st.title("T2T: run a trail from station to station")
     st.markdown(INTRO)
     st.markdown("#### How do you want to plan?")
     a, b = st.columns(2, gap="medium")
-    with a, st.container(border=True):
+    with a, st.container(key="mode_auto"):
         st.markdown(
-            "**🔎 Find sections for me**\n\n"
+            "### 🔎 Find sections for me\n"
             "Choose a distance. The app lists every station-to-station section "
             "of that length along your route.")
         if st.button("Find sections for me", type="primary", width="stretch"):
             st.session_state["app_mode"] = "auto"
             st.rerun()
-    with b, st.container(border=True):
+    with b, st.container(key="mode_pick"):
         st.markdown(
-            "**📍 Pick my own stations**\n\n"
+            "### 📍 Pick my own stations\n"
             "See the stations near your route and choose two of them, or one "
             "for a round loop. The app gives the distance and the GPX.")
         if st.button("Pick my own stations", type="primary", width="stretch"):
             st.session_state["app_mode"] = "pick"
             st.rerun()
     st.markdown(CREDITS)
+    home_link()
+    st.caption(PHOTO_CREDIT)
     st.stop()
 
 AUTO = app_mode == "auto"
@@ -393,6 +468,7 @@ with st.sidebar:
     if MANUAL.exists():
         with st.expander("📖 Manual: settings explained"):
             st.markdown(MANUAL.read_text(encoding="utf-8"))
+    sidebar_footer()
 
 # The search (and every web request it makes) starts only when the button is
 # pressed, and only for the route and mode that were loaded when it was pressed.
@@ -422,6 +498,7 @@ if upload is None:
             "3. Tick two stations in the table, or one for a **round loop**. You get "
             "the distance, the time estimate and the GPX: station → trail → station.")
     st.markdown(CREDITS)
+    st.caption(PHOTO_CREDIT)
     st.stop()
 
 if read_error is not None or route is None:

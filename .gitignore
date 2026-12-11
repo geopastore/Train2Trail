@@ -7,3 +7,7 @@ __pycache__/
 # Local-only
 CLAUDE.md
 Implementations/
+.claude/
+
+# Full-size originals (web copies live in static/)
+assets/[0-9].jpeg
