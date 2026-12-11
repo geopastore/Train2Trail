@@ -27,6 +27,7 @@ from t2t.stations import load_stations, stations_in_buffer
 
 ASSETS = Path(__file__).parent / "assets"
 LOGO = ASSETS / "logo.png"   # full logo: top of the sidebar and README
+LOGO_HD = ASSETS / "logo_hd.png"   # sharp full-colour copy: landing page
 ICON = ASSETS / "icon.png"   # optional square mark: browser tab + page corner
 
 st.set_page_config(page_title="Train2Trail",
@@ -507,7 +508,7 @@ if page == "welcome":
             # width="stretch", not a pixel width: a pixel width makes Streamlit
             # shrink the file on the server, which blurs it on sharp screens.
             # The size on screen is set in CSS (.st-key-logo_box).
-            st.image(str(LOGO), width="stretch")
+            st.image(str(LOGO_HD if LOGO_HD.exists() else LOGO), width="stretch")
     st.title("Train2Trail: run your route from station to station")
     lead = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", LEAD)
     st.markdown(f'<div class="t2t-lead">{lead}</div>', unsafe_allow_html=True)
