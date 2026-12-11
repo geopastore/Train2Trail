@@ -292,8 +292,8 @@ def pick_page(route, route_id, anchors, mode, api_key, basemap, pace, climb, rel
                            file_name=safe_filename(seg), mime="application/gpx+xml",
                            type="primary", on_click="ignore", width="stretch")
         if mode == "straight":
-            st.caption("Walks to and from the stations are straight lines in this mode. "
-                       "Choose a walking-route mode to get them along roads and paths.")
+            st.caption("The walks to and from the stations are straight lines. For real walking "
+                   "routes, choose *Walking route on roads and paths* in the settings.")
 
     fig = elevation_profile(sec)
     if fig is not None:
@@ -600,6 +600,8 @@ if route.cum_up is not None:
     c[1].metric("Total ascent", f"{route.cum_up[-1]:,.0f} m")
 c[2].metric("Points", f"{len(route.lon):,}")
 for w in route.warnings:
+    if not run and w.startswith("The GPX has no elevation data"):
+        w = "The GPX has no elevation data. It is looked up when you press the button."
     st.caption(f"⚠️ {w}")
 
 if not run:
@@ -679,8 +681,9 @@ with right:
                            mime="application/gpx+xml", type="primary",
                            on_click="ignore", width="stretch")
         if mode == "straight":
-            st.caption("Access legs are straight lines in this mode. Choose a walking-route "
-                       "mode to get them along roads and paths.")
+            st.caption("The walks to and from the stations are straight lines. For real "
+                       "walking routes, choose *Walking route on roads and paths* in the "
+                       "settings.")
     else:
         st_folium(make_map(route, anchors, basemap=basemap), height=440,
                   use_container_width=True, returned_objects=[], key="map_overview")
