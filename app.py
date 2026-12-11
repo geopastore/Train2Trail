@@ -305,7 +305,7 @@ LEAD = (
     "Have a route you want to run? A long-distance path, a race course, an FKT "
     "or your own planned adventure? **Upload your own GPX** and Train2Trail "
     "finds the **train stations near it**, so you can run part of it from one "
-    "station to another, with no car needed.")
+    "station to another, with <u>no car needed.</u>")
 STEPS = (
     "1. **Upload your GPX route.**\n"
     "2. **Choose how to pick the stations:** let the app find sections of the "
@@ -408,6 +408,8 @@ h1, h2, h3, h4 {{ color: #0b2545; letter-spacing: -.01em; }}
   width: 100%; display: flex; justify-content: center; }}
 .t2t-lead {{ font-size: 1.3rem; line-height: 1.55; color: #0b2545; margin: .3rem 0 1rem; }}
 .t2t-lead strong {{ color: #c85a00; }}
+.t2t-lead u {{ text-decoration-color: #fe7600; text-decoration-thickness: 2px;
+  text-underline-offset: 3px; }}
 .st-key-upload_box {{
   background: rgba(255,255,255,.97); border: 2px solid #fe7600; border-radius: 16px;
   padding: 1.3rem 1.4rem 1.2rem; box-shadow: 0 8px 26px rgba(254,118,0,.16);
