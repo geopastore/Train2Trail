@@ -31,8 +31,14 @@ st.set_page_config(page_title="Train2Trail",
                    layout="wide",
                    # Once a mode is chosen the upload and settings live in the
                    # sidebar, so open it, also on phones where it starts closed.
-                   initial_sidebar_state=("expanded" if st.session_state.get("app_mode")
-                                          else "auto"))
+                   # After the search button ("go") it goes back to "auto": on a
+                   # phone that closes it so the results aren't hidden behind
+                   # it; on a computer it stays open.
+                   initial_sidebar_state=(
+                       "auto" if (not st.session_state.get("app_mode")
+                                  or st.session_state.get("go")
+                                  or st.session_state.get("run"))
+                       else "expanded"))
 if ICON.exists():
     st.logo(str(ICON), size="large")
 
@@ -349,6 +355,27 @@ h1, h2, h3, h4 {{ color: #0b2545; letter-spacing: -.01em; }}
 }}
 .t2t-home:hover {{ border-color: #fe7600; }}
 .t2t-home img {{ width: 22px; height: 22px; image-rendering: pixelated; }}
+/* phones: lighter rendering (blur and fixed backgrounds are heavy on mobile
+   browsers and can make them drop the page), bigger start menu */
+@media (max-width: 640px) {{
+  html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {{
+    overflow-x: hidden; max-width: 100vw;
+  }}
+  .stApp {{ background-attachment: scroll; }}
+  [data-testid="stMainBlockContainer"] {{
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+    background: rgba(255,255,255,.93); margin: 3rem 0 0; max-width: 100%;
+    padding: 1.4rem 1rem 1.6rem; border-radius: 14px 14px 0 0; box-shadow: none;
+  }}
+  .st-key-mode_auto, .st-key-mode_pick {{ padding: 1.3rem 1.2rem 1.4rem; }}
+  .st-key-mode_auto h3, .st-key-mode_pick h3 {{ font-size: 1.5rem; }}
+  .st-key-mode_auto p, .st-key-mode_pick p {{ font-size: 1.05rem; }}
+  .st-key-mode_auto button, .st-key-mode_pick button {{
+    min-height: 3.4rem; font-size: 1.15rem;
+  }}
+  .st-key-mode_auto button p, .st-key-mode_pick button p {{ font-size: 1.15rem; }}
+  .st-key-mode_auto:hover, .st-key-mode_pick:hover {{ transform: none; }}
+}}
 </style>""", unsafe_allow_html=True)
 
 
@@ -433,6 +460,15 @@ with st.sidebar:
                                   st.session_state.get("relief_thr", 5.0))
             except Exception as e:
                 read_error = e
+    if route is not None:
+        st.success(f"Route loaded: **{route.name}**, {route.length_m / 1000:.1f} km",
+                   icon="✅")
+    elif read_error is not None:
+        st.error(f"Could not read this file: {read_error}")
+    else:
+        st.caption("On a phone: if nothing happens after you choose a file, "
+                   "choose it again. The connection can drop while the file "
+                   "picker is open.")
     max_km = max(2, math.ceil(route.length_m / 1000)) if route is not None else 120
 
     target_km, tol_km, include_access, min_gap_km = 30, 5, True, 1.0
@@ -478,7 +514,7 @@ with st.sidebar:
                 "Elevation noise threshold (m)", 0.0, 30.0, 5.0, 1.0, key="relief_thr",
                 help="Ups and downs smaller than this are treated as GPS noise.")
         submitted = st.form_submit_button("Find sections" if AUTO else "List stations",
-                                          type="primary", width="stretch")
+                                          type="primary", width="stretch", key="go")
 
     basemap = st.selectbox("Base map", list(BASEMAPS))
 
