@@ -4,6 +4,7 @@ Run locally:  streamlit run app.py
 """
 
 import hashlib
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -12,8 +13,8 @@ from streamlit_folium import st_folium
 
 from t2t.export import safe_filename, section_gpx
 from t2t.plot import BASEMAPS, elevation_profile, make_map
-from t2t.route import read_route
-from t2t.routing import RoutingError, make_router
+from t2t.route import read_route, with_elevation
+from t2t.routing import make_router
 from t2t.segments import build_segments
 from t2t.snap import build_anchors
 from t2t.stations import load_stations, stations_in_buffer
@@ -30,10 +31,11 @@ if ICON.exists():
     st.logo(str(ICON), size="large")
 
 ACCESS_MODES = {
+    "Walking route on roads and paths": "auto",
+    "Walking route – Valhalla only (no key)": "valhalla",
     "Straight line (instant)": "straight",
-    "Walking route – OpenRouteService (API key)": "ors",
-    "Walking route – Valhalla public server (no key)": "valhalla",
 }
+CACHE_TTL_S = 24 * 3600
 
 
 # ---------------------------------------------------------------------------
@@ -50,6 +52,27 @@ def get_route(data: bytes, filename: str, relief_threshold_m: float):
                       relief_threshold_m=relief_threshold_m)
 
 
+@st.cache_resource
+def _shared():
+    """One cache for every visitor of the app: an API answer is paid for once."""
+    return {}
+
+
+def cache_get(key):
+    hit = _shared().get(key)
+    if hit and time.time() - hit[0] < CACHE_TTL_S:
+        return hit[1]
+    return None
+
+
+def cache_put(key, value):
+    c = _shared()
+    if len(c) > 1000:                                  # drop the oldest entries
+        for k in sorted(c, key=lambda k: c[k][0])[:200]:
+            c.pop(k, None)
+    c[key] = (time.time(), value)
+
+
 def secret_ors_key():
     try:
         return st.secrets.get("ORS_API_KEY", "")
@@ -57,40 +80,72 @@ def secret_ors_key():
         return ""
 
 
-def get_anchors(route, route_id, buffer_m, provider, api_key, detour):
-    """Anchors are the only step that may call a routing API: cache per session."""
-    cache = st.session_state.setdefault("anchor_cache", {})
-    key = (route_id, buffer_m, provider, detour if provider == "straight" else None)
-    if key in cache:
-        return cache[key]
+def service_id(mode, api_key):
+    if mode == "straight":
+        return "straight"
+    return "ors+valhalla" if (mode == "auto" and api_key) else "valhalla"
+
+
+def add_elevation(route, route_id, relief_thr, mode, api_key):
+    """Look up elevation once per route (shared by all visitors)."""
+    if route.ele is not None:
+        return route
+    key = ("ele", route_id, relief_thr)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    router = make_router("auto" if mode == "straight" else mode, api_key)
+    try:
+        with st.spinner("Looking up elevation for this route"):
+            out = with_elevation(route, router.elevation, relief_threshold_m=relief_thr)
+    except Exception:
+        return route                       # keep going without ascent
+    cache_put(key, out)
+    return out
+
+
+def get_anchors(route, route_id, buffer_m, mode, api_key, detour):
+    """Anchors are the step that calls the routing matrix: shared cache."""
+    sid = service_id(mode, api_key)
+    key = ("anchors", route_id, buffer_m, sid, detour if sid == "straight" else None)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
     near = stations_in_buffer(get_stations(), route, buffer_m)
-    router = None if provider == "straight" else make_router(provider, api_key)
+    router = make_router(mode, api_key)
     bar = st.progress(0.0, "Snapping stations to the route") if router else None
     anchors = build_anchors(route, near, buffer_m, router=router, detour_factor=detour,
                             progress=(lambda f, t: bar.progress(f, t)) if bar else None)
     if bar:
         bar.empty()
-    cache[key] = anchors
+    # only keep complete answers, so a temporary failure is retried next time
+    if anchors.empty or not anchors.access_method.str.startswith("straight line (").any():
+        cache_put(key, anchors)
     return anchors
 
 
-def get_legs(provider, api_key, start, end):
+def get_legs(mode, api_key, start, end):
     """Walking geometry for the two access legs of the selected option."""
-    if provider == "straight":
+    if mode == "straight":
         return None, None
-    cache = st.session_state.setdefault("leg_cache", {})
-    router = make_router(provider, api_key)
+    sid = service_id(mode, api_key)
+    router = None
     out = []
     for a, b in (((start.lon, start.lat), (start.join_lon, start.join_lat)),
                  ((end.join_lon, end.join_lat), (end.lon, end.lat))):
-        k = (provider, round(a[0], 6), round(a[1], 6), round(b[0], 6), round(b[1], 6))
-        if k not in cache:
+        k = ("leg", sid, round(a[0], 6), round(a[1], 6), round(b[0], 6), round(b[1], 6))
+        leg = cache_get(k)
+        if leg is None:
+            router = router or make_router(mode, api_key)
             try:
-                cache[k] = router.route(a, b)[0]
-            except (RoutingError, Exception) as e:
-                st.warning(f"Could not route an access leg ({e}); using a straight line.")
-                cache[k] = None
-        out.append(cache[k])
+                leg = router.route(a, b)[0]
+                cache_put(k, leg)
+            except Exception:
+                failed_legs = True
+        out.append(leg)
+    if "failed_legs" in locals():
+        st.caption("⚠️ The routing service did not answer, so the access legs "
+                   "are drawn as straight lines. Try again later.")
     return tuple(out)
 
 
@@ -116,13 +171,14 @@ with st.sidebar:
                                    "of the route.")
         include_access = st.checkbox("Count station access in the distance", True)
         mode_label = st.radio("Station ↔ trail access", list(ACCESS_MODES))
-        provider = ACCESS_MODES[mode_label]
+        mode = ACCESS_MODES[mode_label]
 
         api_key = secret_ors_key()
-        if provider == "ors" and not api_key:
-            api_key = st.text_input("OpenRouteService API key", type="password",
-                                    help="Free at openrouteservice.org. Used only "
-                                         "for this session; never stored.")
+        if mode == "auto" and not api_key:
+            api_key = st.text_input(
+                "OpenRouteService key (optional)", type="password",
+                help="Without a key the free Valhalla server is used. Free keys: "
+                     "account.heigit.org. Used only for this session; never stored.")
 
         with st.expander("Advanced"):
             min_gap_km = st.number_input("Ignore pairs closer than (km)", 0.0, 50.0, 1.0)
@@ -158,6 +214,7 @@ data = upload.getvalue()
 route_id = hashlib.sha1(data).hexdigest()
 try:
     route = get_route(data, upload.name, relief_thr)
+    route = add_elevation(route, route_id, relief_thr, mode, api_key)
 except Exception as e:
     st.error(f"Could not read this GPX: {e}")
     st.stop()
@@ -177,11 +234,7 @@ if not st.session_state.get("run"):
     st.info("Set your options in the sidebar and press **Find sections**.")
     st.stop()
 
-if provider == "ors" and not api_key:
-    st.warning("Enter an OpenRouteService API key, or choose another access mode.")
-    st.stop()
-
-anchors = get_anchors(route, route_id, buffer_km * 1000, provider, api_key, detour)
+anchors = get_anchors(route, route_id, buffer_km * 1000, mode, api_key, detour)
 if anchors.empty or anchors.name.nunique() < 1 or len(anchors) < 2:
     st.warning(f"Fewer than two station approaches within {buffer_km} km of the route. "
                "Try a larger buffer zone.")
@@ -190,9 +243,14 @@ if anchors.empty or anchors.name.nunique() < 1 or len(anchors) < 2:
     st.stop()
 
 failed = anchors.access_method.str.startswith("straight line (")
+used = sorted({m[len("walking route ("):-1] for m in anchors.access_method
+               if m.startswith("walking route (")})
+if used:
+    st.caption("🥾 Station access measured along roads and paths with "
+               + " and ".join(used) + ".")
 if failed.any():
-    st.caption(f"⚠️ {failed.sum()} station(s) fell back to straight-line access "
-               f"({anchors.access_method[failed].iloc[0]}).")
+    st.caption(f"⚠️ {failed.sum()} station(s) use straight-line access (× detour "
+               "factor) because the routing service did not answer. Try again later.")
 
 segs = build_segments(anchors, route, target_km, tol_km, include_access,
                       min_gap_km, pace, climb)
@@ -213,8 +271,8 @@ table = pd.DataFrame({
     "Total km": segs.total_km,
     "On route km": segs.run_km,
     "Access km": segs.access_km,
-    "Ascent m": segs.ascent_m,
-    "Descent m": segs.descent_m,
+    "Ascent m": segs.ascent_m.astype("Int64"),
+    "Descent m": segs.descent_m.astype("Int64"),
     "Time": segs.est_time_h.map(fmt_h),
 }).head(MAX_ROWS)
 
@@ -232,7 +290,7 @@ with right:
     if rows:
         seg = segs.iloc[rows[0]]
         s, e = anchors.loc[seg.start_anchor], anchors.loc[seg.end_anchor]
-        legs = get_legs(provider, api_key, s, e)
+        legs = get_legs(mode, api_key, s, e)
         st_folium(make_map(route, anchors, seg, legs, basemap=basemap), height=440,
                   use_container_width=True, returned_objects=[],
                   key=f"map_{rows[0]}")
@@ -241,7 +299,7 @@ with right:
                            gpx, file_name=safe_filename(seg.to_dict()),
                            mime="application/gpx+xml", type="primary",
                            on_click="ignore", use_container_width=True)
-        if provider == "straight":
+        if mode == "straight":
             st.caption("Access legs are straight lines in this mode. Choose a walking-route "
                        "mode to get them along roads and paths.")
     else:

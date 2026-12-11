@@ -14,7 +14,6 @@ import numpy as np
 import pandas as pd
 
 from .route import Route
-from .routing import Router, RoutingError
 
 SAMPLE_M = 50.0
 
@@ -53,7 +52,7 @@ def find_passes(route: Route, sx: float, sy: float, buffer_m: float,
 
 
 def build_anchors(route: Route, stations: pd.DataFrame, buffer_m: float,
-                  router: Router | None = None, detour_factor: float = 1.3,
+                  router=None, detour_factor: float = 1.3,
                   progress: Callable[[float, str], None] | None = None,
                   batch_size: int = 8) -> pd.DataFrame:
     """One row per (station, pass), sorted by chainage.
@@ -89,47 +88,36 @@ def build_anchors(route: Route, stations: pd.DataFrame, buffer_m: float,
 def _route_access(route, anchors, router, progress, batch_size):
     """Replace straight-line access with walking distance, in place."""
     groups = list(anchors.groupby(["name", "lon", "lat"], sort=False).groups.values())
-    batches, cur, cur_targets = [], [], 0
-    for idx in groups:
-        n_t = sum(len(anchors.at[i, "_cands"]) for i in idx)
-        if cur and (len(cur) >= batch_size or
-                    (len(cur) + 1) * (cur_targets + n_t) > router.max_matrix_elements):
-            batches.append(cur)
-            cur, cur_targets = [], 0
-        cur.append(idx)
-        cur_targets += n_t
-    if cur:
-        batches.append(cur)
+    batches = [groups[k:k + batch_size] for k in range(0, len(groups), batch_size)]
 
     for b_no, batch in enumerate(batches):
         if progress:
             progress(b_no / len(batches),
                      f"Walking distances from stations ({b_no + 1}/{len(batches)})")
-        sources = [(anchors.at[idx[0], "lon"], anchors.at[idx[0], "lat"]) for idx in batch]
-        t_chain, t_owner = [], []
-        for s_no, idx in enumerate(batch):
-            for i in idx:
-                for c in anchors.at[i, "_cands"]:
-                    t_chain.append(c)
-                    t_owner.append((s_no, i))
-        tl, tt = route.lonlat_at(np.array(t_chain))
-        try:
-            dist = router.matrix(sources, list(zip(tl, tt)))
-        except (RoutingError, Exception) as e:  # keep straight line, flag it
-            for idx in batch:
-                anchors.loc[idx, "access_method"] = f"straight line (routing failed: {str(e)[:80]})"
-            continue
-        best = {}
-        for col, (s_no, i) in enumerate(t_owner):
-            v = dist[s_no, col]
-            if np.isfinite(v) and (i not in best or v < best[i][0]):
-                best[i] = (v, t_chain[col])
+        sources, target_lists, owners = [], [], []
         for idx in batch:
-            for i in idx:
-                if i in best:
-                    anchors.at[i, "access_m"] = best[i][0]
-                    anchors.at[i, "chainage_m"] = best[i][1]
-                    anchors.at[i, "access_method"] = "walking route"
+            sources.append((anchors.at[idx[0], "lon"], anchors.at[idx[0], "lat"]))
+            chain = np.concatenate([anchors.at[i, "_cands"] for i in idx])
+            owner = np.concatenate([[i] * len(anchors.at[i, "_cands"]) for i in idx])
+            tl, tt = route.lonlat_at(chain)
+            target_lists.append(list(zip(tl, tt)))
+            owners.append((chain, owner))
+        try:
+            dists = router.rows(sources, target_lists)
+        except Exception as e:  # keep straight line, flag it
+            for idx in batch:
+                anchors.loc[idx, "access_method"] = (
+                    f"straight line (routing failed: {str(e)[:120]})")
+            continue
+        method = f"walking route ({getattr(router, 'last_used', None) or 'router'})"
+        for d, (chain, owner) in zip(dists, owners):
+            for i in np.unique(owner):
+                m = (owner == i) & np.isfinite(d)
+                if m.any():
+                    k = np.flatnonzero(m)[np.argmin(d[m])]
+                    anchors.at[i, "access_m"] = float(d[k])
+                    anchors.at[i, "chainage_m"] = float(chain[k])
+                    anchors.at[i, "access_method"] = method
                 else:
                     anchors.at[i, "access_method"] = "straight line (no walking route found)"
     if progress:

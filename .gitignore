@@ -4,5 +4,6 @@ __pycache__/
 .streamlit/secrets.toml
 .venv/
 
-# Local-only notes for Claude
+# Local-only
 CLAUDE.md
+Implementations/

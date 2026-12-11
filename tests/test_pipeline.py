@@ -2,8 +2,8 @@ import gpxpy
 import numpy as np
 
 from t2t.export import section_gpx
-from t2t.route import read_route
-from t2t.routing import decode_polyline
+from t2t.route import read_route, with_elevation
+from t2t.routing import FallbackRouter, Router, RoutingError, decode_polyline
 from t2t.segments import build_segments
 from t2t.snap import build_anchors, find_passes
 from t2t.stations import stations_in_buffer
@@ -58,26 +58,72 @@ def test_polyline_decoder():
     assert np.allclose(pts, [(-120.2, 38.5), (-120.95, 40.7), (-126.453, 43.252)])
 
 
-class FakeRouter:
-    """Walking distance = 1.5 x straight line; records calls."""
+class FakeRouter(Router):
+    """Walking distance = 1.5 x straight line; counts requests."""
+    name = "Fake"
     max_matrix_elements = 3000
 
     def __init__(self):
+        super().__init__()
         self.calls = 0
 
-    def matrix(self, sources, targets):
+    def _matrix(self, sources, targets):
         self.calls += 1
         s, t = np.array(sources), np.array(targets)
         dx = (s[:, None, 0] - t[None, :, 0]) * 111_000 * np.cos(np.radians(51.5))
         dy = (s[:, None, 1] - t[None, :, 1]) * 111_000
         return 1.5 * np.hypot(dx, dy)
 
+    def _elevation(self, pts):
+        return np.array([100 + 1000 * (la - 51.4) for _, la in pts])
+
+
+class QuotaRouter(Router):
+    """Always answers 'quota exceeded'."""
+    name = "Quota"
+
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+
+    def _matrix(self, sources, targets):
+        self.calls += 1
+        raise RoutingError("429 quota", 429)
+
 
 def test_routed_anchors_batch_calls(stations, thames_vertices):
     r = read_route(make_gpx(thames_vertices))
     near = stations_in_buffer(stations, r, 1500)
     fr = FakeRouter()
-    a = build_anchors(r, near, 1500, router=fr)
-    assert (a.access_method == "walking route").all()
+    a = build_anchors(r, near, 1500, router=FallbackRouter([fr]))
+    assert (a.access_method == "walking route (Fake)").all()
     assert fr.calls <= int(np.ceil(near.name.nunique() / 8))  # batched, not per pair
     assert (a.access_m >= a.straight_m * 1.4).all()
+
+
+def test_fallback_skips_exhausted_provider(stations, thames_vertices):
+    r = read_route(make_gpx(thames_vertices))
+    near = stations_in_buffer(stations, r, 3000)
+    q, fr = QuotaRouter(), FakeRouter()
+    a = build_anchors(r, near, 3000, router=FallbackRouter([q, fr]), batch_size=2)
+    assert q.calls == 1                      # asked once, then skipped
+    assert (a.access_method == "walking route (Fake)").all()
+
+
+def test_small_matrix_limit_splits_requests(stations, thames_vertices):
+    r = read_route(make_gpx(thames_vertices))
+    near = stations_in_buffer(stations, r, 1500)
+    fr = FakeRouter()
+    fr.max_matrix_elements = 3
+    a = build_anchors(r, near, 1500, router=FallbackRouter([fr]))
+    big = FakeRouter()
+    b = build_anchors(r, near, 1500, router=FallbackRouter([big]))
+    assert fr.calls > big.calls
+    assert np.allclose(a.access_m, b.access_m)
+
+
+def test_elevation_lookup(thames_vertices):
+    r = read_route(make_gpx(thames_vertices, ele=False))
+    assert r.ele is None
+    r2 = with_elevation(r, FallbackRouter([FakeRouter()]).elevation)
+    assert r2.ele is not None and r2.cum_up[-1] > 0 and r.ele is None

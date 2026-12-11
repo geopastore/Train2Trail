@@ -14,10 +14,14 @@ Covers **Great Britain** and **Italy**.
 2. **Access**: each station is joined to the route either
    * by a straight line × detour factor (instant), or
    * by a real **walking route** on roads and paths (OpenStreetMap):
-     OpenRouteService `foot-hiking` (free API key) or the public Valhalla server
-     (no key). There is one batched request per few stations, not one per pair.
+     OpenRouteService `foot-hiking` when a key is set, automatically falling
+     back to the public Valhalla server (no key, no sign-up) if ORS fails or
+     its daily quota runs out. There is one batched request per few stations,
+     not one per pair. Results are shared between visitors for 24 h, so
+     the same route and buffer zone is only computed once a day.
    If the route passes the same station twice (loops, out-and-back), each pass
    is a separate option.
+   GPX files without elevation get it from the same services (one request).
 3. **Sections**: every pair of station approaches whose total distance (on the
    route + access) falls within *target ± tolerance*. Ascent uses a noise
    threshold. Time is a Naismith-style estimate.
@@ -38,8 +42,9 @@ Tests: `pip install pytest && pytest -q tests`
 2. Go to https://share.streamlit.io, sign in with GitHub, click **Create app**,
    then pick the repo, branch `main` and file `app.py`.
 3. Optional: in the app's **Settings → Secrets**, add
-   `ORS_API_KEY = "..."` (free key from https://openrouteservice.org/dev/#/signup).
-   Without it, users can paste their own key or use the keyless modes.
+   `ORS_API_KEY = "..."` (free key from https://account.heigit.org/signup).
+   Without it, the app uses Valhalla, and users can paste their own key.
+   **Never commit the key to GitHub.**
 
 ## Project layout
 

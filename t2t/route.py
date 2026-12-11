@@ -149,3 +149,28 @@ def read_route(data: bytes | str, name: str = "route",
     return Route(name=name, lon=lon, lat=lat, ele=ele, x=x, y=y,
                  chainage=chainage, to_xy=to_xy, to_ll=to_ll,
                  cum_up=cum_up, cum_down=cum_down, warnings=warnings)
+
+
+def with_elevation(route: Route, elevation_fn, max_points: int = 2000,
+                   relief_threshold_m: float = 5.0) -> Route:
+    """Return a copy of `route` with elevation looked up from a DEM service.
+
+    The route is sampled at <= max_points evenly spaced positions (one or two
+    API calls), and the result is interpolated back onto every route point.
+    elevation_fn: list of (lon, lat) -> array of metres.
+    """
+    from dataclasses import replace
+
+    n = min(max_points, len(route.chainage))
+    s = np.linspace(0.0, route.length_m, n)
+    lon, lat = route.lonlat_at(s)
+    z = np.asarray(elevation_fn(list(zip(lon, lat))), float)
+    ok = np.isfinite(z)
+    if ok.sum() < 2:
+        raise ValueError("elevation service returned no usable values")
+    ele = np.interp(route.chainage, s[ok], z[ok])
+    up, dn = _hysteresis_cum(ele, relief_threshold_m)
+    warnings = [w for w in route.warnings if "elevation" not in w]
+    warnings.append("Elevation was missing from the GPX and was looked up from a "
+                    "terrain model.")
+    return replace(route, ele=ele, cum_up=up, cum_down=dn, warnings=warnings)
