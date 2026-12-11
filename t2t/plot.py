@@ -34,7 +34,16 @@ BASEMAPS = {
         attr="Tiles &copy; Esri", max_native_zoom=19, max_zoom=19),
 }
 
-RED, GREY, BLUE, BLACK = "#d7301f", "#555555", "#2b6cb0", "#111111"
+# Magenta with a white outline: OpenTopoMap draws paths, roads and contours in
+# reds and browns, so a red line disappears into it.
+TRAIL, GREY, BLUE, BLACK, WHITE = "#e6007e", "#4a4a4a", "#2b6cb0", "#111111", "#ffffff"
+
+
+def _line(points, color, weight, opacity, tooltip, m):
+    """A polyline with a white casing underneath so it reads on any base map."""
+    folium.PolyLine(points, color=WHITE, weight=weight + 4, opacity=0.8).add_to(m)
+    folium.PolyLine(points, color=color, weight=weight, opacity=opacity,
+                    tooltip=tooltip).add_to(m)
 
 
 def _simplified_latlon(route: Route, lon, lat, tol_m=8.0):
@@ -56,8 +65,7 @@ def make_map(route: Route, anchors=None, seg=None, legs=None,
                          control=True, **kw).add_to(m)
 
     full = _simplified_latlon(route, route.lon, route.lat)
-    folium.PolyLine(full, color=GREY if seg is not None else RED,
-                    weight=3, opacity=0.7, tooltip=route.name).add_to(m)
+    _line(full, GREY if seg is not None else TRAIL, 4, 0.85, route.name, m)
 
     if anchors is not None and len(anchors):
         fg = folium.FeatureGroup(name="Stations in buffer zone")
@@ -73,8 +81,7 @@ def make_map(route: Route, anchors=None, seg=None, legs=None,
         s, e = anchors.loc[seg["start_anchor"]], anchors.loc[seg["end_anchor"]]
         lon, lat, _, _ = route.slice(s.chainage_m, e.chainage_m)
         sec = _simplified_latlon(route, lon, lat)
-        folium.PolyLine(sec, color=RED, weight=5, opacity=0.9,
-                        tooltip=f"{seg['run_km']} km on the route").add_to(m)
+        _line(sec, TRAIL, 6, 1.0, f"{seg['run_km']} km on the route", m)
         leg_in, leg_out = legs or (None, None)
         for st, leg in ((s, leg_in), (e, leg_out)):
             pts = leg or [(st.lon, st.lat), (st.join_lon, st.join_lat)]
@@ -108,8 +115,8 @@ def elevation_profile(route: Route, c0: float | None = None, c1: float | None = 
         st = max(1, len(ch) // 3000)
         fig.add_trace(go.Scatter(x=ch[::st] / 1000, y=e[::st], mode="lines",
                                  name="Selected section", fill="tozeroy",
-                                 line=dict(color=RED, width=2.5),
-                                 fillcolor="rgba(215,48,31,0.15)",
+                                 line=dict(color=TRAIL, width=2.5),
+                                 fillcolor="rgba(230,0,126,0.15)",
                                  hovertemplate="%{x:.1f} km, %{y:.0f} m<extra></extra>"))
     lo, hi = np.nanmin(route.ele), np.nanmax(route.ele)
     pad = max(20, 0.08 * (hi - lo))

@@ -4,6 +4,7 @@ Run locally:  streamlit run app.py
 """
 
 import hashlib
+import math
 import time
 from pathlib import Path
 
@@ -156,6 +157,8 @@ def fmt_h(h):
 # ---------------------------------------------------------------------------
 # sidebar
 # ---------------------------------------------------------------------------
+MANUAL = Path(__file__).parent / "docs" / "advanced.md"
+
 with st.sidebar:
     if LOGO.exists():
         st.image(str(LOGO), use_container_width=True)
@@ -163,13 +166,32 @@ with st.sidebar:
         st.title("🚆 Train2Trail")
     upload = st.file_uploader("GPX route", type=["gpx"])
 
+    # Read the GPX first (local parsing only, no web request) so the distance
+    # slider can stop at the route length.
+    route, route_id, read_error = None, None, None
+    if upload is not None:
+        data = upload.getvalue()
+        route_id = hashlib.sha1(data).hexdigest()
+        try:
+            route = get_route(data, upload.name,
+                              st.session_state.get("relief_thr", 5.0))
+        except Exception as e:
+            read_error = e
+    max_km = max(2, math.ceil(route.length_m / 1000)) if route is not None else 120
+
     with st.form("params"):
-        target_km = st.slider("Distance you want to run (km)", 5, 120, 30)
+        target_km = st.slider("Distance you want to run (km)", 1, max_km,
+                              min(30, max_km), key=f"target_{route_id}",
+                              help="The slider stops at the length of the uploaded route.")
         tol_km = st.slider("Tolerance (± km)", 1, 20, 5)
         buffer_km = st.slider("Buffer zone (km)", 0.5, 10.0, 3.0, 0.5,
                               help="Keep stations within this straight-line distance "
                                    "of the route.")
-        include_access = st.checkbox("Count station access in the distance", True)
+        include_access = st.checkbox(
+            "Include the walk to and from the stations in the distance", True,
+            help="On: the distance is station → trail → station, so the walks from "
+                 "and back to the stations count towards your target. Off: only the "
+                 "kilometres on the route count.")
         mode_label = st.radio("Station ↔ trail access", list(ACCESS_MODES))
         mode = ACCESS_MODES[mode_label]
 
@@ -181,43 +203,62 @@ with st.sidebar:
                      "account.heigit.org. Used only for this session; never stored.")
 
         with st.expander("Advanced"):
-            min_gap_km = st.number_input("Ignore pairs closer than (km)", 0.0, 50.0, 1.0)
-            pace = st.number_input("Flat pace (min/km)", 3.0, 20.0, 7.0, 0.5)
-            climb = st.number_input("Extra minutes per 100 m climb", 0.0, 30.0, 6.0, 0.5)
+            min_gap_km = st.number_input(
+                "Ignore pairs closer than (km)", 0.0, 50.0, 1.0,
+                help="Skip station pairs less than this far apart along the route.")
+            pace = st.number_input("Flat pace (min/km)", 3.0, 20.0, 7.0, 0.5,
+                                   help="Your running pace on flat ground.")
+            climb = st.number_input("Extra minutes per 100 m climb", 0.0, 30.0, 6.0, 0.5,
+                                    help="Time added for every 100 m of ascent.")
             detour = st.number_input("Straight-line detour factor", 1.0, 3.0, 1.3, 0.1,
-                                     help="Only for straight-line access.")
-            relief_thr = st.number_input("Elevation noise threshold (m)", 0.0, 30.0, 5.0, 1.0)
+                                     help="Straight-line access only: the straight "
+                                          "distance is multiplied by this.")
+            relief_thr = st.number_input(
+                "Elevation noise threshold (m)", 0.0, 30.0, 5.0, 1.0, key="relief_thr",
+                help="Ups and downs smaller than this are treated as GPS noise.")
         submitted = st.form_submit_button("Find sections", type="primary",
                                           use_container_width=True)
 
     basemap = st.selectbox("Base map", list(BASEMAPS))
 
-if submitted:
-    st.session_state["run"] = True
+    if MANUAL.exists():
+        with st.expander("📖 Manual: settings explained"):
+            st.markdown(MANUAL.read_text(encoding="utf-8"))
+
+# The search (and every web request it makes) starts only when the button is
+# pressed, and only for the route that was loaded when it was pressed.
+if submitted and route_id:
+    st.session_state["run"] = route_id
 
 
 # ---------------------------------------------------------------------------
 # main page
 # ---------------------------------------------------------------------------
 if upload is None:
-    st.header("Run a trail from station to station")
+    st.header("T2T: run a trail from station to station")
     st.markdown(
-        "1. Upload a GPX route (a long-distance path, a planned route, a recorded track).\n"
-        "2. Choose how far you want to run and how far from the route stations may be "
-        "(**buffer zone**).\n"
+        "This app helps you plan running adventures without a car. It was first "
+        "built for race and FKT recces: pick a section of a trail, then get on and "
+        "off the train as close to the path as possible.\n\n"
+        "1. Upload a GPX route (a long-distance path, a planned route or a recorded "
+        "track).\n"
+        "2. Choose how far you want to run, with a tolerance, and how far from the "
+        "route a station may be (the **buffer zone**).\n"
         "3. Press **Find sections**, tick an option in the table to see it on the map, "
         "and download its GPX: station → trail → station.\n\n"
-        "Stations: Great Britain and Italy.")
+        "Stations currently available: Great Britain and Italy.\n\n"
+        "Created by G. Pastore ([guidopastore93@gmail.com]"
+        "(mailto:guidopastore93@gmail.com)) with Claude AI. "
+        "Please report any bugs to the developer.")
     st.stop()
 
-data = upload.getvalue()
-route_id = hashlib.sha1(data).hexdigest()
-try:
-    route = get_route(data, upload.name, relief_thr)
-    route = add_elevation(route, route_id, relief_thr, mode, api_key)
-except Exception as e:
-    st.error(f"Could not read this GPX: {e}")
+if read_error is not None or route is None:
+    st.error(f"Could not read this GPX: {read_error}")
     st.stop()
+
+run = st.session_state.get("run") == route_id
+if run:
+    route = add_elevation(route, route_id, relief_thr, mode, api_key)
 
 st.subheader(route.name)
 c = st.columns(3)
@@ -228,7 +269,7 @@ c[2].metric("Points", f"{len(route.lon):,}")
 for w in route.warnings:
     st.caption(f"⚠️ {w}")
 
-if not st.session_state.get("run"):
+if not run:
     st_folium(make_map(route, basemap=basemap), height=480,
               use_container_width=True, returned_objects=[])
     st.info("Set your options in the sidebar and press **Find sections**.")
